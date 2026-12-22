@@ -1,8 +1,3 @@
-/**
- * IPC handlers answer with a discriminated `IpcResult`. The renderer narrows on
- * `ok` alone, so these helpers must never produce a half-populated envelope.
- */
-
 import { describe, expect, it } from 'vitest'
 import { ipcFail, ipcOk, toErrorMessage } from '../../packages/shared/src/index.js'
 
@@ -44,7 +39,6 @@ describe('toErrorMessage', () => {
     expect(toErrorMessage({ message: 'serialized failure' })).toBe('serialized failure')
   })
 
-  // The previous `(err as Error).message` cast threw a second time on these.
   it('survives thrown values that are not Errors', () => {
     expect(toErrorMessage('plain string')).toBe('plain string')
     expect(toErrorMessage(undefined)).toBe('undefined')

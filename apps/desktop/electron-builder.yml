@@ -19,7 +19,6 @@ extraResources:
       - "**/*"
   - from: ../../apps/extension/dist/chrome
     to: extensions/chrome
-# macOS
 mac:
   target:
     - target: dmg
@@ -29,9 +28,8 @@ mac:
   gatekeeperAssess: false
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
-  # P0-3: nm-host binary (no extension) placed in nm-host/ subdirectory
   extraResources:
-    - from: ../../apps/nm-host/dist/latch-nm-host
+    - from: ../../target/release/latch-nm-host
       to: nm-host/latch-nm-host
 
 dmg:

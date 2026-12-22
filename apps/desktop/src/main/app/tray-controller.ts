@@ -1,10 +1,3 @@
-/**
- * Menu-bar tray lifecycle: icon caching, menu construction, show/hide.
- *
- * The pure parts (labels, visual state) live in `../tray-state.ts` and are unit
- * tested; this module is only the Electron plumbing around them.
- */
-
 import { Menu, Tray, nativeImage } from 'electron'
 import * as path from 'path'
 import type { Session } from '@latch/shared'
@@ -20,7 +13,6 @@ import {
 const TRAY_ICON_SIZE = { width: 18, height: 18 }
 
 export interface TrayActions {
-  /** Surfaces the main window — both "Open Latch" and "Start Focus Session…". */
   openApp: () => void
   stopSession: () => void
   enableAlwaysBlock: () => void
@@ -34,19 +26,12 @@ function getDesktopResourcePath(filename: string): string {
 export class TrayController {
   private tray: Tray | null = null
   private session: Session | null = null
-  /**
-   * Visual state + status label, from the last render. Every other thing the
-   * tray shows — icon, menu-bar title, menu items, tooltip — is a function of
-   * those two, so an unchanged pair means the whole tray is unchanged and
-   * rebuilding the NSMenu would be pure churn.
-   */
   private lastRenderKey: string | null = null
   private labelTimer: ReturnType<typeof setInterval> | null = null
   private readonly images: Partial<Record<TrayVisualState, Electron.NativeImage>> = {}
 
   constructor(private readonly actions: TrayActions) {}
 
-  /** Creates the tray if it should exist and refreshes it, or tears it down. */
   sync(session: Session | null, enabled: boolean): void {
     if (!enabled) {
       this.destroy()
@@ -67,10 +52,6 @@ export class TrayController {
     this.session = session
     this.render()
 
-    // A running countdown is the only thing that changes the tray on its own,
-    // and only once a minute. Anything else moves when the session state does.
-    // No tray means nothing to refresh — arming the timer anyway is the leak
-    // this ticket exists to remove.
     if (this.tray && session?.status === 'active' && !session.isIndefinite) {
       if (!this.labelTimer) {
         this.labelTimer = setInterval(() => this.render(), 60_000)
@@ -127,7 +108,7 @@ export class TrayController {
 
   private buildSessionItems(session: Session | null): Electron.MenuItemConstructorOptions[] {
     const isBlocking = isBlockingSession(session)
-    const canStop = isBlocking && session?.status !== 'stopping'
+    const canStop = isBlocking && session?.status !== 'stopping' && session?.isStrict !== true
     const items: Electron.MenuItemConstructorOptions[] = []
 
     if (isBlocking) {
@@ -146,10 +127,6 @@ export class TrayController {
     return items
   }
 
-  /**
-   * Template images ship as PNGs; the inline SVG is the fallback for a build
-   * where the resource is missing, so the menu bar is never blank.
-   */
   private getImage(state: TrayVisualState): Electron.NativeImage {
     const cached = this.images[state]
     if (cached && !cached.isEmpty()) return cached

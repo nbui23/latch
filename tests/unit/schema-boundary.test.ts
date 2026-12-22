@@ -1,9 +1,3 @@
-/**
- * Regression tests for audit finding #2: Zod schemas must reject malformed
- * payloads at every trust boundary. These tests exercise the schemas that are
- * wired into the IPC handlers, ui-socket, helper-client, and nm-host.
- */
-
 import { describe, it, expect } from 'vitest'
 import {
   HelperCommandSchema,
@@ -47,7 +41,7 @@ describe('HelperResponseSchema (helper-client boundary)', () => {
   })
 })
 
-describe('NativeMessageToElectronSchema (ui-socket + nm-host inbound)', () => {
+describe('NativeMessageToElectronSchema (ui-socket inbound)', () => {
   it('accepts get_state', () => {
     expect(NativeMessageToElectronSchema.safeParse({ type: 'get_state' }).success).toBe(true)
   })
@@ -73,7 +67,7 @@ describe('NativeMessageToElectronSchema (ui-socket + nm-host inbound)', () => {
   })
 })
 
-describe('NativeMessageFromElectronSchema (nm-host outbound)', () => {
+describe('NativeMessageFromElectronSchema (extension inbound)', () => {
   it('accepts no_session', () => {
     expect(
       NativeMessageFromElectronSchema.safeParse({ type: 'no_session' }).success
@@ -132,6 +126,24 @@ describe('IpcSessionStartSchema (session:start IPC boundary)', () => {
         isIndefinite: true,
       }).success
     ).toBe(true)
+  })
+
+  it('accepts a strict timed session', () => {
+    expect(
+      IpcSessionStartSchema.safeParse({ blocklistId: 'list-1', durationMs: 60_000, strict: true })
+        .success
+    ).toBe(true)
+  })
+
+  it('rejects a strict indefinite session', () => {
+    expect(
+      IpcSessionStartSchema.safeParse({
+        blocklistId: 'list-1',
+        durationMs: 0,
+        isIndefinite: true,
+        strict: true,
+      }).success
+    ).toBe(false)
   })
 
   it('rejects missing blocklistId', () => {

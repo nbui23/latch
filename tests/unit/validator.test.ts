@@ -51,6 +51,11 @@ describe('validateDomain', () => {
       expect(r.normalized).toBe('example.co.uk')
     })
 
+    it('accepts a domain whose first label looks like a private range', () => {
+      expect(validateDomain('10.example.com')).toEqual({ valid: true, normalized: '10.example.com' })
+      expect(validateDomain('192.168.example.com').valid).toBe(true)
+    })
+
     it('strips www prefix (keeps it — www is valid)', () => {
       const r = validateDomain('www.reddit.com')
       expect(r.valid).toBe(true)
@@ -94,6 +99,15 @@ describe('validateDomain', () => {
       const r = validateDomain('172.16.0.1')
       expect(r.valid).toBe(false)
     })
+
+    it.each(['8.8.8.8', '127.0.0.2', '169.254.1.1', '100.64.0.1', '10.0.0.1:8080', '2001:db8::1'])(
+      'rejects IP literal %s',
+      (input) => {
+        const r = validateDomain(input)
+        expect(r.valid).toBe(false)
+        expect(r.error).toMatch(/not an IP address/)
+      },
+    )
   })
 
   describe('invalid formats', () => {
@@ -117,6 +131,7 @@ describe('validateDomain', () => {
       const r = validateDomain('*.reddit.com')
       expect(r.valid).toBe(false)
       expect(r.error).toMatch(/wildcard/i)
+      expect(r.error).not.toMatch(/yet/i)
     })
 
     it('rejects domain with spaces', () => {

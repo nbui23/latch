@@ -1,14 +1,13 @@
-/**
- * macOS privileged helper installation.
- * Runs ONCE on first launch via a single osascript call.
- * One password dialog — never per-session.
- */
-
 import { execSync } from 'child_process'
 import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
 import { app } from 'electron'
+
+const INSTALLED_HELPER = '/usr/local/bin/latch-helper'
+const INSTALLED_PLIST = '/Library/LaunchDaemons/com.latch.helper.plist'
+
+export type HelperState = 'missing' | 'outdated' | 'current'
 
 export function getResourcesPath(): string {
   const override = process.env.LATCH_RESOURCES_PATH
@@ -18,7 +17,6 @@ export function getResourcesPath(): string {
   if (app?.isPackaged) {
     return process.resourcesPath
   }
-  // dev: resources/ dir relative to apps/desktop
   return path.join(__dirname, '..', '..', '..', 'resources')
 }
 
@@ -44,47 +42,57 @@ function runPrivilegedScript(prefix: string, lines: string[]): void {
   }
 }
 
-export function installMacHelper(): void {
-  const src = getResourcesPath()
+function bundledHelper(): { helperBin: string; plist: string } {
+  const dir = path.join(getResourcesPath(), 'helper-mac')
+  return {
+    helperBin: path.join(dir, 'latch-helper'),
+    plist: path.join(dir, 'com.latch.helper.plist'),
+  }
+}
 
-  // P0-1: electron-builder copies helper into helper-mac/ subdirectory inside Resources.
-  // Packaged layout:  Contents/Resources/helper-mac/latch-helper
-  //                   Contents/Resources/helper-mac/com.latch.helper.plist
-  // Dev layout:       resources/helper-mac/latch-helper
-  const helperBin = path.join(src, 'helper-mac', 'latch-helper')
-  const plist = path.join(src, 'helper-mac', 'com.latch.helper.plist')
+export function installMacHelper(): void {
+  const { helperBin, plist } = bundledHelper()
   requireExistingPath(helperBin, 'helper binary')
   requireExistingPath(plist, 'helper plist')
 
-  // P0-5: bootout before bootstrap so reinstall/upgrade is idempotent.
-  // P0-6: Write commands to a temp shell script — no inline osascript quoting needed.
   const scriptLines = [
     '#!/bin/sh',
-    `cp "${helperBin}" /usr/local/bin/latch-helper`,
-    `xattr -d com.apple.quarantine /usr/local/bin/latch-helper 2>/dev/null || true`,
-    `chmod 755 /usr/local/bin/latch-helper`,
-    `cp "${plist}" /Library/LaunchDaemons/com.latch.helper.plist`,
-    // Bootout first so re-install / upgrade is idempotent (exit 37 when not loaded — ignore)
-    `launchctl bootout system /Library/LaunchDaemons/com.latch.helper.plist 2>/dev/null || true`,
-    `launchctl bootstrap system /Library/LaunchDaemons/com.latch.helper.plist`,
+    'set -e',
+    `launchctl bootout system ${INSTALLED_PLIST} 2>/dev/null || true`,
+    'mkdir -p /usr/local/bin',
+    `rm -f ${INSTALLED_HELPER}`,
+    `cp "${helperBin}" ${INSTALLED_HELPER}`,
+    `xattr -d com.apple.quarantine ${INSTALLED_HELPER} 2>/dev/null || true`,
+    `chmod 755 ${INSTALLED_HELPER}`,
+    `cp "${plist}" ${INSTALLED_PLIST}`,
+    'for attempt in 1 2 3 4 5; do',
+    `  if launchctl bootstrap system ${INSTALLED_PLIST}; then exit 0; fi`,
+    '  sleep 1',
+    'done',
+    'exit 1',
   ]
 
   runPrivilegedScript('latch-install', scriptLines)
 }
 
-export function isHelperInstalled(): boolean {
-  return fs.existsSync('/usr/local/bin/latch-helper') &&
-    fs.existsSync('/Library/LaunchDaemons/com.latch.helper.plist')
+function sameContent(a: string, b: string): boolean {
+  return fs.readFileSync(a).equals(fs.readFileSync(b))
+}
+
+export function getHelperState(installedBin = INSTALLED_HELPER, installedPlist = INSTALLED_PLIST): HelperState {
+  if (!fs.existsSync(installedBin) || !fs.existsSync(installedPlist)) return 'missing'
+  const { helperBin, plist } = bundledHelper()
+  if (!fs.existsSync(helperBin) || !fs.existsSync(plist)) return 'current'
+  return sameContent(installedBin, helperBin) && sameContent(installedPlist, plist) ? 'current' : 'outdated'
 }
 
 export function uninstallMacHelper(): void {
-  const plist = '/Library/LaunchDaemons/com.latch.helper.plist'
-  const binary = '/usr/local/bin/latch-helper'
   const scriptLines = [
     '#!/bin/sh',
-    `launchctl bootout system "${plist}" 2>/dev/null || true`,
-    `rm -f "${plist}"`,
-    `rm -f "${binary}"`,
+    `launchctl bootout system "${INSTALLED_PLIST}" 2>/dev/null || true`,
+    `rm -f "${INSTALLED_PLIST}"`,
+    `rm -f "${INSTALLED_HELPER}"`,
+    'rm -f /var/db/latch-block',
   ]
   runPrivilegedScript('latch-uninstall', scriptLines)
 }

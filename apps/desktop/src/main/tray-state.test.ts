@@ -3,8 +3,6 @@ import type { Session } from '@latch/shared'
 import { getTrayMenuBarTitle, getTrayStatusLabel, getTrayVisualState } from './tray-state.js'
 import { TrayController } from './app/tray-controller.js'
 
-// Enough of Electron for TrayController to run headless; the assertions are all
-// about how often it touches the tray, not about what Electron does with it.
 const trayStub = vi.hoisted(() => ({
   setImage: vi.fn(),
   setTitle: vi.fn(),
@@ -150,6 +148,14 @@ describe('TrayController render gate', () => {
     controller.update(timedSession())
 
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('disables End Session for a strict session', () => {
+    const controller = new TrayController(actions)
+    controller.sync(makeSession({ startedAt: 0, durationMs: 10 * 60 * 1000, isStrict: true }), true)
+
+    const menu = trayStub.setContextMenu.mock.lastCall?.[0] as Electron.MenuItemConstructorOptions[]
+    expect(menu.find((item) => item.label === 'End Session')?.enabled).toBe(false)
   })
 
   it('does not refresh for an indefinite session', () => {

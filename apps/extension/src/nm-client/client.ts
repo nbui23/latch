@@ -1,11 +1,3 @@
-// Native messaging client helpers for the extension background script.
-// The extension communicates with the Latch NM host binary via
-// chrome.runtime.connectNative. All inbound messages MUST be validated at
-// this boundary with the shared Zod schema — the host is trusted but the
-// browser <-> host transport can be driven by unexpected/unknown payloads
-// (e.g. a stale NM host from an older build, a transient transport glitch,
-// or a buggy caller). We must never trust the shape of `msg` before parsing.
-
 import {
   NativeMessageFromElectronSchema,
   NativeMessageToElectronSchema,

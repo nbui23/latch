@@ -1,12 +1,3 @@
-/**
- * Latch — Electron main process entry point.
- *
- * This file is the composition root: it owns the singletons, wires them to each
- * other, and drives the app lifecycle. Tray rendering lives in
- * `app/tray-controller.ts`, window and dock handling in `app/window-manager.ts`,
- * and everything domain-shaped in its own module under `main/`.
- */
-
 import { app, dialog } from 'electron'
 import { SessionManager } from './session/session-manager.js'
 import { ConfigStore } from './config/config-store.js'
@@ -16,7 +7,7 @@ import { ensureNMHostRegistered } from './native-messaging/register.js'
 import { detectStaleSession } from './hosts/crash-recovery.js'
 import { removeBlock } from './hosts/hosts-manager.js'
 import { writeSessionAtomic } from './session/session-store.js'
-import { installMacHelper, isHelperInstalled } from './hosts/elevation.js'
+import { installMacHelper, getHelperState } from './hosts/elevation.js'
 import { TrayController } from './app/tray-controller.js'
 import { WindowManager } from './app/window-manager.js'
 import { toErrorMessage } from '@latch/shared'
@@ -27,7 +18,6 @@ if (!app.requestSingleInstanceLock()) {
   process.exit(0)
 }
 
-/** Grace period for the helper to release the hosts file during quit. */
 const QUIT_TIMEOUT_MS = 8000
 
 const configStore = new ConfigStore()
@@ -41,9 +31,6 @@ const windowManager = new WindowManager({
   shouldKeepDockIconVisible: () => configStore.getPreferences().showDockIconWhenMenuBarEnabled,
 })
 
-// The tray and the session manager each drive the other, so one of the two has
-// to be constructed first; every reference below runs from a callback, well
-// after both are initialised.
 const tray = new TrayController({
   openApp: () => windowManager.show(),
   stopSession: () => {
@@ -59,8 +46,6 @@ const tray = new TrayController({
   quit: () => { app.quit() },
 })
 
-// Only real state transitions land here — the countdown no longer publishes —
-// so every one of these is news to all three consumers.
 const sessionManager = new SessionManager((session) => {
   windowManager.send('session:state', session)
   broadcastUISessionState(session)
@@ -85,13 +70,15 @@ function syncTrayVisibility(): void {
   windowManager.syncDockVisibility()
 }
 
-async function promptHelperInstall(): Promise<void> {
+async function promptHelperInstall(isUpdate: boolean): Promise<void> {
   const result = await dialog.showMessageBox({
     type: 'info',
     title: 'Latch Setup',
-    message: 'Latch needs one-time admin access to set up the blocking helper.',
+    message: isUpdate
+      ? 'Latch needs admin access to update the blocking helper.'
+      : 'Latch needs one-time admin access to set up the blocking helper.',
     detail: 'You will be prompted for your password once. This helper enables blocking without repeated password prompts.',
-    buttons: ['Install Helper', 'Cancel'],
+    buttons: [isUpdate ? 'Update Helper' : 'Install Helper', 'Cancel'],
   })
   if (result.response !== 0) return
 
@@ -107,11 +94,6 @@ async function promptHelperInstall(): Promise<void> {
   }
 }
 
-/**
- * Recover from an interrupted run before the UI exists. Cases the policy table
- * can settle on its own are handled here; the rest wait for the renderer to ask
- * the user (see `recovery:detected`).
- */
 async function recoverStaleSession() {
   const stale = detectStaleSession(sessionManager.getSessionPath())
   if (!stale || stale.policy.requiresDialog) return stale
@@ -119,9 +101,7 @@ async function recoverStaleSession() {
   if (stale.hostsHasMarkers) {
     try {
       await removeBlock('recovery')
-    } catch {
-      // best effort — the renderer still surfaces leftover markers on next start
-    }
+    } catch {}
   }
   writeSessionAtomic(sessionManager.getSessionPath(), null)
   return stale
@@ -133,7 +113,7 @@ app.on('second-instance', () => {
 
 app.on('before-quit', (event) => {
   windowManager.markQuitting()
-  if (!sessionManager.isActive()) return
+  if (!sessionManager.isActive() || sessionManager.isLocked()) return
   event.preventDefault()
 
   const timeout = setTimeout(() => {
@@ -153,9 +133,7 @@ app.on('before-quit', (event) => {
     })
 })
 
-app.on('window-all-closed', () => {
-  // intentional no-op: keep the process alive
-})
+app.on('window-all-closed', () => {})
 
 app.on('activate', () => {
   windowManager.show()
@@ -164,13 +142,11 @@ app.on('activate', () => {
 app.whenReady().then(async () => {
   ensureNMHostRegistered()
 
-  if (!isHelperInstalled()) {
-    await promptHelperInstall()
+  const helperState = getHelperState()
+  if (helperState !== 'current') {
+    await promptHelperInstall(helperState === 'outdated')
   }
 
-  // Both inbound message types mean "tell me the state now"; subscribe_state
-  // also registers the socket for the broadcasts that follow. Answering it with
-  // `no_session` mid-session left a cold-cache extension unable to block.
   startUISocket(async (): Promise<NativeMessageFromElectron> => ({
     type: 'session_state',
     payload: sessionManager.getSession(),

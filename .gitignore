@@ -12,9 +12,9 @@ coverage/
 .omx/
 .omc/
 state/
-.claude/
-apps/helper-mac/.build/
-apps/helper-mac/.tmp-clang-module-cache/
+.claude/*
+!.claude/skills/
+target/
 
 # misc
 .DS_Store

@@ -1,6 +1,6 @@
 # Latch
 
-macOS focus blocker: Electron desktop app, a privileged Swift LaunchDaemon that owns
+macOS focus blocker: Electron desktop app, a privileged Rust LaunchDaemon that owns
 `/etc/hosts`, and a Chromium MV3 extension bridged by a native-messaging proxy.
 Local-first — no accounts, no network.
 

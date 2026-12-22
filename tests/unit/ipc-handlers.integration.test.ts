@@ -3,8 +3,6 @@ import { registerIpcHandlersWith } from '../../apps/desktop/src/main/ipc/handler
 import { removeBlock } from '../../apps/desktop/src/main/hosts/hosts-manager.js'
 import { writeSessionAtomic } from '../../apps/desktop/src/main/session/session-store.js'
 
-// recovery:action reaches the helper and the journal for real; stub both so the
-// test asserts the decision, not the side effects.
 vi.mock('../../apps/desktop/src/main/hosts/hosts-manager.js', () => ({
   removeBlock: vi.fn(async () => undefined),
 }))
@@ -130,6 +128,15 @@ describe('registerIpcHandlersWith integration', () => {
     expect(writeSessionAtomic).toHaveBeenCalledWith('/tmp/latch-session.json', null)
     expect(sessionManager.resumeSession).not.toHaveBeenCalled()
     expect(response).toEqual({ ok: true, data: undefined })
+  })
+
+  it('recovery cleanup keeps the journal when the helper refuses to remove the block', async () => {
+    vi.mocked(removeBlock).mockRejectedValueOnce(new Error('Session is locked until 1700000060000'))
+
+    const response = await invoke('recovery:action', 'cleanup')
+
+    expect(writeSessionAtomic).not.toHaveBeenCalled()
+    expect(response).toEqual({ ok: false, error: 'Session is locked until 1700000060000' })
   })
 
   it('recovery resume restores the session without touching the block', async () => {

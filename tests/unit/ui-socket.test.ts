@@ -180,8 +180,6 @@ describe('ui socket', () => {
   })
 
   it('answers a fresh subscriber with the current session as its first frame', async () => {
-    // Mirrors the handler in main/index.ts: subscribing means "state now, then
-    // every change", so a browser starting mid-session blocks without a poll.
     const session = {
       id: '550e8400-e29b-41d4-a716-446655440040',
       blocklistId: '550e8400-e29b-41d4-a716-446655440041',

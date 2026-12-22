@@ -1,7 +1,3 @@
-/*
- * The whole renderer is dark; the palette lives here and nowhere else so a
- * colour is changed in one place instead of five components.
- */
 :root {
   --bg: #0e0e0e;
   --bg-raised: #111111;
@@ -49,8 +45,6 @@ body {
   color: var(--text);
   font-size: 14px;
 }
-
-/* Shell */
 
 .app {
   display: flex;
@@ -119,8 +113,6 @@ body {
   padding: 20px;
   background: var(--bg);
 }
-
-/* Shared bits */
 
 .panel-title {
   font-size: 18px;
@@ -191,8 +183,6 @@ body {
   border-radius: 6px;
 }
 
-/* Dimmed while the list is locked or saving, but not merely because the
-   input is empty — that state stays lit. */
 .btn--add.is-dimmed {
   opacity: 0.4;
 }
@@ -243,8 +233,6 @@ body {
   color: var(--info-text);
   border-radius: 8px;
 }
-
-/* Focus session */
 
 .session-card {
   background: var(--surface);
@@ -353,8 +341,6 @@ body {
   font-weight: 600;
 }
 
-/* Block list */
-
 .domain-form {
   display: flex;
   gap: 8px;
@@ -428,8 +414,6 @@ body {
   font-size: 12px;
   color: var(--text-faint);
 }
-
-/* Setup tab */
 
 .settings-card {
   margin-bottom: 28px;
@@ -582,8 +566,6 @@ body {
   background: var(--danger-surface);
   cursor: wait;
 }
-
-/* Recovery dialog */
 
 .modal-backdrop {
   position: fixed;

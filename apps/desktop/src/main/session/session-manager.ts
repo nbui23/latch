@@ -1,25 +1,10 @@
-/**
- * Session state machine — 6 states.
- *
- * State transitions:
- *   idle → starting → active → stopping → idle
- *   recovering → idle (after cleanup)
- *
- * A down helper is an error, not a state: startSession throws and the renderer
- * shows the message. There is no session object to hang a status on yet.
- *
- * Write-ahead ordering:
- *   Start: write session(starting+intent) → helper.write_block → write session(active)
- *   Stop:  write session(stopping+intent) → helper.remove_block → write session(idle)
- */
-
 import * as path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { app } from 'electron'
 import type { Session, IpcSessionStart } from '@latch/shared'
 import { writeSessionAtomic } from './session-store.js'
 import { SessionTimer } from './timer.js'
-import { writeBlock, removeBlock } from '../hosts/hosts-manager.js'
+import { writeBlock, removeBlock, hasActiveBlock } from '../hosts/hosts-manager.js'
 import { isHelperRunning } from '../hosts/helper-client.js'
 
 export type SessionEventHandler = (session: Session | null) => void
@@ -66,17 +51,27 @@ export class SessionManager {
       startedAt: Date.now(),
       durationMs: opts.isIndefinite ? 0 : opts.durationMs,
       isIndefinite: opts.isIndefinite ?? false,
+      isStrict: opts.strict ?? false,
       status: 'starting',
       intent: 'will_write_hosts',
     }
 
-    // Step 1: write intent BEFORE helper call (crash-safe)
     this.commit({ ...session })
 
-    // Step 2: call helper
-    await writeBlock(session.id, domains)
+    try {
+      await writeBlock(
+        session.id,
+        domains,
+        session.isStrict ? session.startedAt + session.durationMs : undefined,
+      )
+    } catch (err) {
+      const undone = await removeBlock(session.id).then(() => true, () => false)
+      if (undone || !hasActiveBlock()) {
+        this.commit(null)
+        throw err
+      }
+    }
 
-    // Step 3: mark active
     session.status = 'active'
     session.intent = undefined
     this.commit({ ...session })
@@ -86,17 +81,18 @@ export class SessionManager {
 
   async stopSession(): Promise<void> {
     if (!this.currentSession) return
-
     const session = { ...this.currentSession }
+    if (this.isLocked()) {
+      const lockedUntil = new Date(session.startedAt + session.durationMs)
+      throw new Error(`Session is locked until ${lockedUntil.toLocaleTimeString()}`)
+    }
+
     this.clearCountdown()
 
-    // Step 1: write stopping intent
     session.status = 'stopping'
     session.intent = 'will_remove_hosts'
     this.commit(session)
 
-    // Step 2: call helper. A failure here must NOT fall through to step 3:
-    // the journal stays at `stopping` so crash recovery finishes the job.
     try {
       await removeBlock(session.id)
     } catch (err) {
@@ -104,19 +100,16 @@ export class SessionManager {
       throw err instanceof Error ? err : new Error(String(err))
     }
 
-    // Step 3: mark idle
     this.commit(null)
   }
 
   async resumeSession(session: Session): Promise<void> {
-    // A recovered session is not in `currentSession` yet, so stopSession()
-    // would return early and leave the hosts entries in place.
     if (!session.isIndefinite && this.remainingMs(session) <= 0) {
-      await this.cleanupExpiredRecoveredSession(session)
+      this.currentSession = session
+      await this.stopSession()
       return
     }
 
-    // Restore active state from recovered session
     session.status = 'active'
     session.intent = undefined
     this.commit(session)
@@ -124,23 +117,21 @@ export class SessionManager {
     this.startCountdown(session)
   }
 
-  /** Persist the journal entry and publish the new state in one step, so the
-   *  on-disk record and the in-memory state can never disagree. */
   private commit(session: Session | null): void {
     writeSessionAtomic(this.sessionPath, session)
     this.currentSession = session
     this.onStateChange(session)
   }
 
+  isLocked(): boolean {
+    const session = this.currentSession
+    return session?.isStrict === true && this.remainingMs(session) > 0
+  }
+
   private remainingMs(session: Session): number {
     return session.startedAt + session.durationMs - Date.now()
   }
 
-  /**
-   * Timed sessions tick down to an automatic stop; indefinite ones do not.
-   * Nothing is published while it counts down: the remaining time is a pure
-   * function of startedAt + durationMs, which every consumer already holds.
-   */
   private startCountdown(session: Session): void {
     if (session.isIndefinite) return
 
@@ -155,23 +146,5 @@ export class SessionManager {
   private clearCountdown(): void {
     this.timer?.stop()
     this.timer = null
-  }
-
-  /**
-   * Clears a recovered session that already expired. Unlike stopSession() this
-   * takes the session as an argument, because recovery has not adopted it into
-   * `currentSession`. Best-effort: there is no user waiting on the result, and
-   * leftover markers are re-detected on the next launch.
-   */
-  private async cleanupExpiredRecoveredSession(session: Session): Promise<void> {
-    this.clearCountdown()
-
-    try {
-      await removeBlock(session.id)
-    } catch (err) {
-      console.error('Helper remove_block failed while clearing expired recovered session:', err)
-    }
-
-    this.commit(null)
   }
 }

@@ -1,7 +1,3 @@
-// Latch background service worker (Chrome MV3)
-// Primary: webNavigation.onErrorOccurred intercepts failed connections and redirects
-// Belt-and-suspenders: declarativeNetRequest dynamic rules block before connection (Chrome only)
-
 import {
   EMPTY_SESSION_SNAPSHOT,
   buildBlockedUrlRegexFilter,
@@ -22,10 +18,6 @@ const BLOCKED_PAGE = chrome.runtime.getURL('blocked.html')
 const NM_HOST_ID = 'app.latch'
 const SESSION_CACHE_KEY = 'sessionSnapshot'
 
-/**
- * One snapshot object, not four parallel `let`s that every writer had to
- * remember to update together.
- */
 let session: SessionSnapshot = { ...EMPTY_SESSION_SNAPSHOT }
 const pendingBlockedRedirects = new Map<number, string>()
 
@@ -159,21 +151,12 @@ async function handleMainFrameNavigation(tabId: number, url: string): Promise<vo
   await redirectTabToBlockedPage(tabId, url)
 }
 
-// ─── Native Messaging ────────────────────────────────────────────────────────
-
 let nmPort: chrome.runtime.Port | null = null
 let nmReconnectTimer: ReturnType<typeof setTimeout> | null = null
 let nmRetryCount = 0
 const NM_RETRY_BASE_MS = 1000
 const NM_RETRY_MAX_MS = 60_000
 
-/**
- * Never stop retrying: nothing polls any more, so giving up would be a
- * permanent blocking outage. Exactly one attempt may ever be pending —
- * connectNative hands back a port even when the host fails to spawn, so a
- * second caller arriving during that one-task window would start a rival
- * reconnect chain, and the chains accumulate instead of replacing each other.
- */
 function scheduleNMReconnect(): void {
   if (nmReconnectTimer) return
   const delay = Math.min(NM_RETRY_BASE_MS * Math.pow(2, nmRetryCount), NM_RETRY_MAX_MS)
@@ -185,16 +168,11 @@ function scheduleNMReconnect(): void {
 }
 
 function connectNativeHost(): void {
-  // One live port is the whole bridge: a second connectNative spawns a second
-  // nm-host process and orphans the first. A pending backoff counts as an
-  // attempt in flight — jumping ahead of it is what multiplies the spawns.
   if (nmPort || nmReconnectTimer) return
   try {
     nmPort = chrome.runtime.connectNative(NM_HOST_ID)
 
     nmPort.onMessage.addListener((msg: unknown) => {
-      // A message proves the host is really up, which a returned port does not
-      // — connectNative resolves even when the host fails to spawn.
       nmRetryCount = 0
       void handleNativeMessage(msg)
     })
@@ -214,9 +192,6 @@ function connectNativeHost(): void {
 }
 
 async function handleNativeMessage(msg: unknown): Promise<void> {
-  // Validate every inbound NM payload against the shared Zod schema. A
-  // malformed/unknown message (e.g. from a stale NM host binary) is silently
-  // dropped instead of being coerced through an unsafe cast.
   const validated = parseNMMessage(msg)
   if (!validated) return
   const previousSnapshot = getSessionSnapshot()
@@ -238,9 +213,6 @@ async function handleNativeMessage(msg: unknown): Promise<void> {
   }
 
   if (validated.type === 'no_session') {
-    // The NM bridge also emits no_session for transient transport failures.
-    // Do not tear down an already-blocking tab until we receive an explicit
-    // inactive session snapshot from the desktop app.
     if (shouldIgnoreNoSessionSnapshot(previousSnapshot)) {
       console.warn('[Latch] Ignoring transient no_session while cached blocking state is still active')
       return
@@ -255,17 +227,11 @@ async function handleNativeMessage(msg: unknown): Promise<void> {
   }
 
   if (validated.type === 'error') {
-    // The desktop app or the NM proxy could not understand something we sent.
-    // Leave blocking state alone — a reported failure is not a session update.
     console.warn('[Latch] Native messaging error:', validated.error)
     return
   }
 
 }
-
-// ─── webNavigation.onErrorOccurred (primary) ─────────────────────────────────
-// Fires when the browser gets a connection error — hosts-file-blocked sites
-// produce net::ERR_NAME_NOT_RESOLVED or net::ERR_CONNECTION_REFUSED.
 
 const BLOCKED_ERROR_CODES = new Set([
   'net::ERR_NAME_NOT_RESOLVED',
@@ -351,9 +317,6 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
   return true
 })
 
-// ─── declarativeNetRequest (belt-and-suspenders, Chrome MV3 only) ─────────────
-// Adds dynamic redirect rules so the blocked page shows even before DNS resolution.
-
 const DNR_RULE_ID_BASE = 1000
 
 async function updateDnrRules(): Promise<void> {
@@ -390,20 +353,14 @@ async function updateDnrRules(): Promise<void> {
   })
 }
 
-// ─── Service worker keep-alive (Chrome MV3) ──────────────────────────────────
-
 if (typeof chrome.alarms !== 'undefined') {
   chrome.alarms.create('keepalive', { periodInMinutes: 0.1 })
   chrome.alarms.onAlarm.addListener((alarm) => {
-    // A wake, not a poll: nm-host pushes every state change, so the only useful
-    // thing a tick can do is notice a dead bridge and reconnect.
     if (alarm.name === 'keepalive' && !nmPort) {
       connectNativeHost()
     }
   })
 }
-
-// ─── Startup ─────────────────────────────────────────────────────────────────
 
 void ensureSessionSnapshot()
 

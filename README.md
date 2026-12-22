@@ -50,7 +50,8 @@ If you already installed the desktop app, the packaged app bundle also includes 
 - macOS 12+
 - Node.js 20+
 - pnpm 9+
-- Xcode command line tools / Swift toolchain for packaging
+- Xcode command line tools (the linker)
+- Rust (stable, via rustup) for the helper and the native messaging host
 
 ## Development
 
@@ -58,13 +59,10 @@ If you already installed the desktop app, the packaged app bundle also includes 
 pnpm install
 pnpm typecheck
 pnpm test
-apps/helper-mac/scripts/test.sh   # Swift helper tests
+cargo test                        # helper and native messaging host
+cargo build --release             # pnpm dev registers target/release/latch-nm-host
 pnpm build:mac
 ```
-
-The Swift suites use swift-testing rather than XCTest, because XCTest ships only
-inside Xcode — `scripts/test.sh` is a plain `swift test` there, and adds the
-search paths a Command-Line-Tools-only machine needs.
 
 Useful commands:
 
@@ -76,15 +74,15 @@ pnpm build:mac
 
 ## Architecture
 
-Latch is a pnpm workspace of five packages:
+Latch is a pnpm workspace of three packages plus a Cargo workspace of two binaries:
 
 | Package | Role |
 |---|---|
 | `packages/shared` | Zod schemas for every trust boundary; all cross-process types are inferred from them |
 | `apps/desktop` | Electron main process, preload bridge, and React renderer |
 | `apps/extension` | Chromium MV3 extension: declarativeNetRequest rules and the blocked page |
-| `apps/nm-host` | Native messaging proxy between Chromium and the desktop app |
-| `apps/helper-mac` | Privileged Swift LaunchDaemon that owns `/etc/hosts` |
+| `apps/nm-host` | Rust native messaging proxy between Chromium and the desktop app |
+| `apps/helper-mac` | Privileged Rust LaunchDaemon that owns `/etc/hosts` |
 
 A few rules keep the boundaries honest:
 
@@ -119,7 +117,7 @@ On first launch, Latch prompts once to install the helper. The app bundle includ
 If you want to contribute:
 
 1. install dependencies with `pnpm install`
-2. run `pnpm typecheck && pnpm test && pnpm lint`, plus `apps/helper-mac/scripts/test.sh` if you touched the helper
+2. run `pnpm typecheck && pnpm test && pnpm lint`, plus `cargo test` if you touched the helper or the native messaging host
 3. keep diffs small and macOS-focused
 4. verify `pnpm build:mac` before proposing release-affecting changes
 

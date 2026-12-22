@@ -61,6 +61,37 @@ describe('elevation helpers', () => {
     expect(fs.existsSync(path.dirname(capturedScriptPath))).toBe(false)
   })
 
+  it('stops the old helper and unlinks its binary before the copy', async () => {
+    let script = ''
+    execSyncMock.mockImplementation((command: string) => {
+      script = fs.readFileSync(command.match(/quoted form of "([^"]+)"/)![1], 'utf8')
+    })
+    const elevation = await import('../../apps/desktop/src/main/hosts/elevation.js')
+    elevation.installMacHelper()
+
+    const order = ['launchctl bootout', 'rm -f /usr/local/bin/latch-helper', 'cp "', 'launchctl bootstrap']
+      .map((step) => script.indexOf(step))
+    expect(order).not.toContain(-1)
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it('reports missing, outdated and current helpers', async () => {
+    const elevation = await import('../../apps/desktop/src/main/hosts/elevation.js')
+    const bin = path.join(resourcesPath, 'installed-helper')
+    const plist = path.join(resourcesPath, 'installed.plist')
+
+    expect(elevation.getHelperState(bin, plist)).toBe('missing')
+    fs.writeFileSync(bin, 'old swift helper')
+    fs.writeFileSync(plist, '<plist/>')
+    expect(elevation.getHelperState(bin, plist)).toBe('outdated')
+    fs.writeFileSync(bin, '#!/bin/sh\n')
+    expect(elevation.getHelperState(bin, plist)).toBe('current')
+    fs.writeFileSync(plist, '<plist>old</plist>')
+    expect(elevation.getHelperState(bin, plist)).toBe('outdated')
+    fs.rmSync(path.join(resourcesPath, 'helper-mac'), { recursive: true })
+    expect(elevation.getHelperState(bin, plist)).toBe('current')
+  })
+
   it('fails fast when packaged helper resources are missing', async () => {
     fs.rmSync(path.join(resourcesPath, 'helper-mac', 'latch-helper'))
     const elevation = await import('../../apps/desktop/src/main/hosts/elevation.js')

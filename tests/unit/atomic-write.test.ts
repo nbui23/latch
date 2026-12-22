@@ -1,10 +1,3 @@
-/**
- * Both on-disk stores commit through writeFileAtomicSync, so a reader must
- * never see a partial file and a failed write must leave the previous contents
- * untouched. (The permission-failure path is covered by config-store.test.ts —
- * it needs an unprivileged process to be meaningful.)
- */
-
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -41,8 +34,6 @@ describe('writeFileAtomicSync', () => {
   })
 
   it('narrows a temp file left wide open by an earlier crash', () => {
-    // A crash between open and rename leaves store.json.tmp on disk; openSync's
-    // mode argument would not touch it, and the rename would publish 0644.
     fs.writeFileSync(target + '.tmp', 'interrupted')
     fs.chmodSync(target + '.tmp', 0o644)
 
@@ -54,7 +45,7 @@ describe('writeFileAtomicSync', () => {
 
   it('leaves a default-mode write to the umask', () => {
     writeFileAtomicSync(target, 'public')
-    expect(fs.statSync(target).mode & 0o002).toBe(0) // never world-writable
+    expect(fs.statSync(target).mode & 0o002).toBe(0)
   })
 
   it('leaves no temp file behind on success', () => {

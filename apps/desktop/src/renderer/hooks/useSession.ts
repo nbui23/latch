@@ -19,8 +19,12 @@ export function useSession() {
     }
   }, [])
 
-  const startSession = (blocklistId: string, durationMs: number, isIndefinite?: boolean) =>
-    window.latch.session.start({ blocklistId, durationMs, isIndefinite })
+  const startSession = (
+    blocklistId: string,
+    durationMs: number,
+    isIndefinite: boolean,
+    strict: boolean,
+  ) => window.latch.session.start({ blocklistId, durationMs, isIndefinite, strict })
 
   const stopSession = () => window.latch.session.stop()
 
