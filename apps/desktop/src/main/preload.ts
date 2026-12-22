@@ -1,13 +1,3 @@
-/**
- * Preload script — exposes the safe IPC API to the renderer via contextBridge.
- *
- * This object IS the renderer-facing contract: `LatchApi` is derived from it
- * with `typeof`, and `src/renderer/latch-api.d.ts` types `window.latch` as
- * that. The renderer used to re-declare the surface by hand, which had already
- * drifted into `Promise<unknown>` in several places; there is now nothing to
- * keep in sync, so every channel keeps its real types all the way through.
- */
-
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppPreferences,
@@ -20,7 +10,6 @@ import type {
   StaleSessionInfo,
 } from '@latch/shared'
 
-/** Subscribes to a main-process push channel; returns an unsubscribe function. */
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
   const handler = (_event: unknown, payload: T) => cb(payload)
   ipcRenderer.on(channel, handler)

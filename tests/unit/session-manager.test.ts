@@ -1,43 +1,35 @@
-/**
- * Session manager unit tests — covers the 6-state machine and write-ahead ordering.
- * The SessionManager has Electron + helper dependencies; we mock them all.
- */
-
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// ─── Hoist mock fns so they are available inside vi.mock factories ──────────
 const {
   mockWriteSessionAtomic,
   mockWriteBlock,
   mockRemoveBlock,
   mockIsHelperRunning,
+  mockHasActiveBlock,
 } = vi.hoisted(() => ({
   mockWriteSessionAtomic: vi.fn(),
   mockWriteBlock: vi.fn().mockResolvedValue(undefined),
   mockRemoveBlock: vi.fn().mockResolvedValue(undefined),
   mockIsHelperRunning: vi.fn().mockResolvedValue(true),
+  mockHasActiveBlock: vi.fn(() => false),
 }))
 
-// ─── Mock session-store ────────────────────────────────────────────────────────
 vi.mock('../../apps/desktop/src/main/session/session-store.js', () => ({
   writeSessionAtomic: mockWriteSessionAtomic,
   readSession: vi.fn(() => null),
   deleteSession: vi.fn(),
 }))
 
-// ─── Mock hosts-manager ───────────────────────────────────────────────────────
 vi.mock('../../apps/desktop/src/main/hosts/hosts-manager.js', () => ({
   writeBlock: mockWriteBlock,
   removeBlock: mockRemoveBlock,
-  hasActiveBlock: vi.fn(() => false),
+  hasActiveBlock: mockHasActiveBlock,
 }))
 
-// ─── Mock helper-client ───────────────────────────────────────────────────────
 vi.mock('../../apps/desktop/src/main/hosts/helper-client.js', () => ({
   isHelperRunning: mockIsHelperRunning,
   sendToHelper: vi.fn(),
 }))
-
 
 import { SessionManager } from '../../apps/desktop/src/main/session/session-manager.js'
 
@@ -50,6 +42,7 @@ describe('SessionManager', () => {
     mockIsHelperRunning.mockResolvedValue(true)
     mockWriteBlock.mockResolvedValue(undefined)
     mockRemoveBlock.mockResolvedValue(undefined)
+    mockHasActiveBlock.mockReturnValue(false)
     stateChanges = []
     manager = new SessionManager((s) => stateChanges.push(s), '/tmp/latch-test/session.json')
   })
@@ -61,23 +54,18 @@ describe('SessionManager', () => {
         ['reddit.com']
       )
 
-      // write-ahead: first writeSessionAtomic records 'starting' + intent BEFORE writeBlock
       const writes = mockWriteSessionAtomic.mock.calls
       expect(writes[0][1]?.status).toBe('starting')
       expect(writes[0][1]?.intent).toBe('will_write_hosts')
 
-      // writeBlock called after first write, with the correct domains
       expect(mockWriteBlock).toHaveBeenCalledTimes(1)
       expect(mockWriteBlock.mock.calls[0][1]).toEqual(['reddit.com'])
 
-      // Second writeSessionAtomic marks active, no intent
       expect(writes[1][1]?.status).toBe('active')
       expect(writes[1][1]?.intent).toBeUndefined()
 
-      // onStateChange called twice (starting, active)
       expect(stateChanges).toHaveLength(2)
 
-      // Final manager state is active
       expect(manager.isActive()).toBe(true)
       expect(manager.getSession()?.domains).toEqual(['reddit.com'])
     })
@@ -93,10 +81,25 @@ describe('SessionManager', () => {
       expect(activeSession.isIndefinite).toBe(true)
       expect(manager.isActive()).toBe(true)
 
-      // write-ahead writes must use durationMs=0 and isIndefinite=true
       const writes = mockWriteSessionAtomic.mock.calls
       expect(writes[1][1]?.durationMs).toBe(0)
       expect(writes[1][1]?.isIndefinite).toBe(true)
+    })
+
+    it('strict session: sends the session end as the helper lock', async () => {
+      await manager.startSession(
+        { blocklistId: 'list-1', durationMs: 60_000, strict: true },
+        ['reddit.com']
+      )
+
+      const session = manager.getSession()!
+      expect(session.isStrict).toBe(true)
+      expect(mockWriteBlock.mock.calls[0][2]).toBe(session.startedAt + 60_000)
+    })
+
+    it('non-strict session: sends no helper lock', async () => {
+      await manager.startSession({ blocklistId: 'list-1', durationMs: 60_000 }, ['reddit.com'])
+      expect(mockWriteBlock.mock.calls[0][2]).toBeUndefined()
     })
 
     it('rejects concurrent start when session already active', async () => {
@@ -111,9 +114,46 @@ describe('SessionManager', () => {
       await expect(
         manager.startSession({ blocklistId: 'list-1', durationMs: 60_000 }, ['reddit.com'])
       ).rejects.toThrow(/helper/i)
-      // Session should remain null — no partial write was made
       expect(manager.getSession()).toBeNull()
       expect(mockWriteSessionAtomic).not.toHaveBeenCalled()
+    })
+
+    it('returns to idle when a strict start fails to write the block', async () => {
+      mockWriteBlock.mockRejectedValueOnce(new Error('disk full'))
+      const opts = { blocklistId: 'list-1', durationMs: 60_000, strict: true }
+
+      await expect(manager.startSession(opts, ['reddit.com'])).rejects.toThrow(/disk full/)
+
+      expect(mockRemoveBlock).toHaveBeenCalledTimes(1)
+      expect(mockWriteSessionAtomic.mock.lastCall?.[1]).toBeNull()
+      expect(manager.getSession()).toBeNull()
+      await manager.startSession(opts, ['reddit.com'])
+      expect(manager.isActive()).toBe(true)
+    })
+
+    it('returns to idle when the write and the undo both fail and no block landed', async () => {
+      mockWriteBlock.mockRejectedValueOnce(new Error('timed out'))
+      mockRemoveBlock.mockRejectedValueOnce(new Error('helper down'))
+
+      await expect(
+        manager.startSession({ blocklistId: 'list-1', durationMs: 60_000 }, ['reddit.com'])
+      ).rejects.toThrow(/timed out/)
+
+      expect(manager.getSession()).toBeNull()
+    })
+
+    it('keeps the session when the write landed but its reply was lost and the block is locked', async () => {
+      mockWriteBlock.mockRejectedValueOnce(new Error('timed out'))
+      mockRemoveBlock.mockRejectedValueOnce(new Error('Session is locked'))
+      mockHasActiveBlock.mockReturnValue(true)
+
+      await manager.startSession(
+        { blocklistId: 'list-1', durationMs: 60_000, strict: true },
+        ['reddit.com']
+      )
+
+      expect(manager.isActive()).toBe(true)
+      expect(manager.isLocked()).toBe(true)
     })
   })
 
@@ -125,23 +165,36 @@ describe('SessionManager', () => {
 
       await manager.stopSession()
 
-      // First write: stopping intent
       const writes = mockWriteSessionAtomic.mock.calls
       expect(writes[0][1]?.status).toBe('stopping')
       expect(writes[0][1]?.intent).toBe('will_remove_hosts')
 
-      // removeBlock called
       expect(mockRemoveBlock).toHaveBeenCalled()
 
-      // Second write: null (idle)
       expect(writes[1][1]).toBeNull()
 
-      // Final state event is null
       const lastChange = stateChanges[stateChanges.length - 1]
       expect(lastChange).toBeNull()
 
       expect(manager.getSession()).toBeNull()
       expect(manager.isActive()).toBe(false)
+    })
+
+    it('refuses to stop a strict session before its end without touching the journal', async () => {
+      await manager.startSession(
+        { blocklistId: 'list-1', durationMs: 60_000, strict: true },
+        ['reddit.com']
+      )
+      stateChanges.length = 0
+      mockWriteSessionAtomic.mockClear()
+
+      await expect(manager.stopSession()).rejects.toThrow(/locked until/i)
+
+      expect(mockRemoveBlock).not.toHaveBeenCalled()
+      expect(mockWriteSessionAtomic).not.toHaveBeenCalled()
+      expect(stateChanges).toEqual([])
+      expect(manager.isActive()).toBe(true)
+      expect(manager.isLocked()).toBe(true)
     })
 
     it('is a no-op when no active session', async () => {
@@ -206,7 +259,7 @@ describe('SessionManager', () => {
         id: 'indefinite-id',
         blocklistId: 'list-1',
         domains: ['reddit.com'],
-        startedAt: Date.now() - 999_999_000, // very old — would fail time check if not indefinite
+        startedAt: Date.now() - 999_999_000,
         durationMs: 0,
         isIndefinite: true,
         status: 'active' as const,
@@ -235,8 +288,34 @@ describe('SessionManager', () => {
       await manager.resumeSession(session)
       expect(manager.isActive()).toBe(false)
       expect(mockRemoveBlock).toHaveBeenCalledWith('expired-id')
-      expect(mockWriteSessionAtomic).toHaveBeenCalledWith('/tmp/latch-test/session.json', null)
+      const writes = mockWriteSessionAtomic.mock.calls.map((call) => call[1])
+      expect(writes).toEqual([
+        expect.objectContaining({ status: 'stopping', intent: 'will_remove_hosts' }),
+        null,
+      ])
       expect(stateChanges[stateChanges.length - 1]).toBeNull()
+    })
+
+    it('keeps an expired session at stopping when the helper cannot remove the block', async () => {
+      const session = {
+        id: 'expired-id',
+        blocklistId: 'list-1',
+        domains: ['reddit.com'],
+        startedAt: Date.now() - 120_000,
+        durationMs: 60_000,
+        isStrict: true,
+        status: 'active' as const,
+        intent: undefined,
+      }
+      mockRemoveBlock.mockRejectedValueOnce(new Error('helper down'))
+
+      await expect(manager.resumeSession(session)).rejects.toThrow(/helper down/i)
+
+      expect(mockWriteSessionAtomic).toHaveBeenCalledTimes(1)
+      expect(mockWriteSessionAtomic).not.toHaveBeenCalledWith('/tmp/latch-test/session.json', null)
+      expect(manager.getSession()).toEqual(
+        expect.objectContaining({ status: 'stopping', intent: 'will_remove_hosts' }),
+      )
     })
   })
 
@@ -289,10 +368,19 @@ describe('SessionManager', () => {
     it('stops a session that ran out while the machine was asleep', async () => {
       await manager.startSession({ blocklistId: 'list-1', durationMs: 60 * 60 * 1000 }, ['reddit.com'])
 
-      // macOS stops the monotonic clock during sleep, so timers do not advance
-      // with the wall clock. Jump the wall clock well past the deadline and give
-      // the timer a single minute of awake time to notice.
       vi.setSystemTime(Date.now() + 3 * 60 * 60 * 1000)
+      await vi.advanceTimersByTimeAsync(60_000)
+
+      expect(mockRemoveBlock).toHaveBeenCalledTimes(1)
+      expect(manager.getSession()).toBeNull()
+    })
+
+    it('stops a strict session when its lock runs out', async () => {
+      await manager.startSession(
+        { blocklistId: 'list-1', durationMs: 60_000, strict: true },
+        ['reddit.com']
+      )
+
       await vi.advanceTimersByTimeAsync(60_000)
 
       expect(mockRemoveBlock).toHaveBeenCalledTimes(1)

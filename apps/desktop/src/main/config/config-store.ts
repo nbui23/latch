@@ -1,9 +1,3 @@
-/**
- * Config store — blocklists and preferences, persisted to config.json.
- * This is NOT the session store: losing a preference edit is survivable,
- * losing the session journal is not.
- */
-
 import * as fs from 'fs'
 import * as path from 'path'
 import { v4 as uuidv4 } from 'uuid'
@@ -74,9 +68,6 @@ export class ConfigStore {
   }
 
   private save(): void {
-    // config.json is written through the same atomic path as session.json so a
-    // crash mid-write can never leave a truncated file behind (see
-    // ../fs/atomic-write.ts). 0o600: preferences are per-user data.
     writeFileAtomicSync(this.configPath, JSON.stringify(this.data, null, 2), { mode: 0o600 })
   }
 

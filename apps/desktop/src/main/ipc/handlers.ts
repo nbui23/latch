@@ -1,11 +1,3 @@
-/**
- * IPC bridge — main process handlers for renderer ↔ main communication.
- *
- * Every command handler answers with an `IpcResult`, so the renderer narrows on
- * a single `ok` discriminant instead of probing for an optional `error` field.
- * Query handlers (`*:get`, `*:load`) return their value directly.
- */
-
 import { ipcMain } from 'electron'
 import { z } from 'zod'
 import type {
@@ -30,8 +22,6 @@ import { writeSessionAtomic } from '../session/session-store.js'
 import { uninstallMacHelper } from '../hosts/elevation.js'
 import { unregisterNMHost } from '../native-messaging/register.js'
 
-// Partial preferences patch for `preferences:update` — each field optional,
-// no defaults applied (unlike AppPreferencesSchema which fills defaults).
 const AppPreferencesPatchSchema = z
   .object({
     defaultDurationMs: z.number().nonnegative(),
@@ -142,24 +132,26 @@ export function registerIpcHandlersWith(
       return ipcFail('Unknown recovery action')
     }
 
-    // Exhaustive over RecoveryAction: a new action fails the build here rather
-    // than silently taking the resume path.
     switch (parsedAction.data) {
       case 'cleanup': {
         try {
           await removeBlock('recovery')
         } catch (err) {
-          console.error('removeBlock during recovery:', err)
+          return ipcFail(err)
         }
         writeSessionAtomic(sessionManager.getSessionPath(), null)
         return ipcOk()
       }
       case 'resume': {
         const session = staleSession ?? sessionManager.getSession()
-        if (session) {
-          await sessionManager.resumeSession(session)
+        try {
+          if (session) {
+            await sessionManager.resumeSession(session)
+          }
+          return ipcOk()
+        } catch (err) {
+          return ipcFail(err)
         }
-        return ipcOk()
       }
     }
   })

@@ -1,9 +1,3 @@
-/**
- * Privileged helper client
- * Communicates with the Latch macOS LaunchDaemon
- * via a local socket. Electron itself runs unprivileged.
- */
-
 import * as net from 'net'
 import type { HelperCommand, HelperResponse } from '@latch/shared'
 import { HelperResponseSchema } from '@latch/shared'

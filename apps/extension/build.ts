@@ -1,5 +1,3 @@
-// Extension build script — bundles TypeScript sources and copies Chromium assets
-
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'

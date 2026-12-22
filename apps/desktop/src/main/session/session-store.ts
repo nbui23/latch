@@ -1,9 +1,3 @@
-/**
- * Session store — session.json is the crash-recovery journal, so every write
- * goes through the atomic write helper and every read is schema-validated.
- * Do NOT swap this for a general-purpose JSON store.
- */
-
 import * as fs from 'fs'
 import type { Session } from '@latch/shared'
 import { SessionSchema } from '@latch/shared'
@@ -21,7 +15,6 @@ export function readSession(filePath: string): Session | null {
   } catch {
     return null
   }
-  // session.json may legitimately be `null` when the app last exited idle.
   if (parsed === null) return null
   const result = SessionSchema.safeParse(parsed)
   if (!result.success) {

@@ -1,11 +1,3 @@
-/**
- * UI socket server — used by NM host proxy to reach the Electron main process.
- * This is a separate socket from the privileged helper socket.
- * Unprivileged, owned by the current user.
- *
- * macOS: <os.tmpdir()>/latch-ui.sock  (recreated on every app startup)
- */
-
 import * as net from 'net'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -13,9 +5,6 @@ import * as path from 'path'
 import type { NativeMessageToElectron, NativeMessageFromElectron, Session } from '@latch/shared'
 import { NativeMessageToElectronSchema } from '@latch/shared'
 
-// P0-7: /var/run is root-owned on modern macOS; unprivileged Electron cannot bind there.
-// os.tmpdir() returns a per-user writable directory for the current macOS user.
-// The nm-host proxy derives the same path using the same os.tmpdir() call.
 const UI_SOCKET_ENV = 'LATCH_UI_SOCKET'
 
 export type MessageHandler = (
@@ -25,7 +14,6 @@ export type MessageHandler = (
 let server: net.Server | null = null
 const subscribers = new Set<net.Socket>()
 
-/** Every frame on this socket is one newline-delimited JSON message. */
 function writeMessage(socket: net.Socket, message: NativeMessageFromElectron): void {
   socket.write(JSON.stringify(message) + '\n')
 }
@@ -117,9 +105,6 @@ export function startUISocket(onMessage: MessageHandler): void {
     let buf = ''
     socket.on('data', (chunk) => {
       buf += chunk.toString('utf8')
-      // Drain every newline-delimited frame in the chunk: a pipelined client
-      // can put several in one write, and returning after the first stranded
-      // the rest in `buf` until more data happened to arrive.
       while (true) {
         const nl = buf.indexOf('\n')
         if (nl === -1) return
@@ -169,9 +154,7 @@ export function startUISocket(onMessage: MessageHandler): void {
       console.log(`[ui-socket] Listening on ${socketPath}`)
       try {
         fs.chmodSync(socketPath, 0o600)
-      } catch {
-        // best-effort
-      }
+      } catch {}
     })
     .catch((err) => {
       console.error('[ui-socket] Failed to bind socket:', err)

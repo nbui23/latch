@@ -8,7 +8,6 @@ const desktopRoot = resolve(scriptDir, '..')
 const repoRoot = resolve(desktopRoot, '..', '..')
 const helperRoot = join(repoRoot, 'apps', 'helper-mac')
 const extensionRoot = join(repoRoot, 'apps', 'extension')
-const nmHostRoot = join(repoRoot, 'apps', 'nm-host')
 const helperResourcesRoot = join(desktopRoot, 'resources', 'helper-mac')
 const iconPath = join(desktopRoot, 'resources', 'icon.icns')
 const defaultElectronIcon = join(
@@ -95,9 +94,9 @@ if (existsSync(defaultElectronIcon) && !existsSync(iconPath)) {
   copyFileSync(defaultElectronIcon, iconPath)
 }
 
-run('swift', ['build', '-c', 'release'], helperRoot)
+run('cargo', ['build', '--release'], repoRoot)
 
-const compiledHelper = join(helperRoot, '.build', 'release', 'LatchHelper')
+const compiledHelper = join(repoRoot, 'target', 'release', 'latch-helper')
 if (!existsSync(compiledHelper)) {
   throw new Error(`Missing compiled helper binary at ${compiledHelper}`)
 }
@@ -112,5 +111,3 @@ copyFileSync(
 run('pnpm', ['build:chrome'], extensionRoot)
 validateChromeExtensionBundle()
 run('node', [join(repoRoot, 'scripts', 'package-chrome-extension.mjs')], repoRoot)
-run('pnpm', ['build'], nmHostRoot)
-run('pnpm', ['run', 'pkg'], nmHostRoot)

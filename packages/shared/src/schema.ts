@@ -1,13 +1,3 @@
-/**
- * Runtime contracts for every Latch trust boundary.
- *
- * These schemas are the single source of truth for the shapes that cross a
- * process boundary (renderer ↔ main, extension ↔ NM host ↔ main, main ↔ helper).
- * The static types in `types.ts` are inferred from them, so a schema change can
- * never silently drift away from the type the rest of the codebase compiles
- * against.
- */
-
 import { z } from 'zod'
 
 export const BlockListSchema = z.object({
@@ -35,12 +25,18 @@ export const SessionSchema = z.object({
   startedAt: z.number(),
   durationMs: z.number().nonnegative(),
   isIndefinite: z.boolean().optional(),
+  isStrict: z.boolean().optional(),
   status: SessionStatusSchema,
   intent: SessionIntentSchema.optional(),
 })
 
 export const HelperCommandSchema = z.discriminatedUnion('cmd', [
-  z.object({ cmd: z.literal('write_block'), domains: z.array(z.string()), sessionId: z.string() }),
+  z.object({
+    cmd: z.literal('write_block'),
+    domains: z.array(z.string()),
+    sessionId: z.string(),
+    lockedUntil: z.number().int().optional(),
+  }),
   z.object({ cmd: z.literal('remove_block'), sessionId: z.string() }),
   z.object({ cmd: z.literal('ping') }),
 ])
@@ -51,11 +47,16 @@ export const HelperResponseSchema = z.union([
   z.object({ pong: z.literal(true) }),
 ])
 
-export const IpcSessionStartSchema = z.object({
-  blocklistId: z.string().min(1),
-  durationMs: z.number().nonnegative(),
-  isIndefinite: z.boolean().optional(),
-})
+export const IpcSessionStartSchema = z
+  .object({
+    blocklistId: z.string().min(1),
+    durationMs: z.number().nonnegative(),
+    isIndefinite: z.boolean().optional(),
+    strict: z.boolean().optional(),
+  })
+  .refine((opts) => !(opts.strict && opts.isIndefinite), {
+    message: 'A strict session needs an end time',
+  })
 
 export const RecoveryActionSchema = z.enum(['resume', 'cleanup'])
 
@@ -67,9 +68,6 @@ export const NativeMessageToElectronSchema = z.discriminatedUnion('type', [
 export const NativeMessageFromElectronSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session_state'), payload: SessionSchema.nullable() }),
   z.object({ type: z.literal('no_session') }),
-  // Emitted by the UI socket and the NM host proxy when an inbound message
-  // cannot be understood. Part of the wire protocol, so receivers can tell a
-  // reported failure apart from an unparseable payload.
   z.object({ type: z.literal('error'), error: z.string() }),
 ])
 

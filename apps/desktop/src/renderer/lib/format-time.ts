@@ -1,7 +1,3 @@
-/**
- * Countdown formatting shared by the session panel and the recovery dialog,
- * which each carried an identical private copy.
- */
 export function formatTime(ms: number): string {
   if (ms <= 0) return '0:00'
   const totalSecs = Math.ceil(ms / 1000)

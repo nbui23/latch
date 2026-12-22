@@ -1,19 +1,8 @@
-/**
- * Main window + dock visibility.
- *
- * Latch keeps running with no window open (menu-bar mode), so "is the window
- * showing" and "is the dock icon showing" are two related pieces of state that
- * have to move together. Keeping them in one object means `index.ts` never has
- * to reason about the pairing.
- */
-
 import { app, BrowserWindow } from 'electron'
 import * as path from 'path'
 
 export interface WindowManagerOptions {
-  /** Whether the menu-bar icon is currently shown — the dock may hide only then. */
   isMenuBarIconEnabled: () => boolean
-  /** User preference: keep the dock icon even while the menu-bar icon is shown. */
   shouldKeepDockIconVisible: () => boolean
 }
 
@@ -27,7 +16,6 @@ export class WindowManager {
     return this.window
   }
 
-  /** The window if it still exists and can be driven, otherwise null. */
   private get liveWindow(): BrowserWindow | null {
     return this.window !== null && !this.window.isDestroyed() ? this.window : null
   }
@@ -36,7 +24,6 @@ export class WindowManager {
     this.liveWindow?.webContents.send(channel, payload)
   }
 
-  /** Suppresses dock churn while the app is tearing down. */
   markQuitting(): void {
     this.quitting = true
   }
@@ -95,7 +82,6 @@ export class WindowManager {
       void win.loadURL('http://localhost:5173')
     }
 
-    // Closing the window hides it — quitting is explicit (tray or ⌘Q).
     win.on('close', (event) => {
       if (!this.quitting) {
         event.preventDefault()

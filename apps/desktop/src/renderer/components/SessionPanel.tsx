@@ -31,6 +31,7 @@ export default function SessionPanel({
 }: Props) {
   const [selectedDuration, setSelectedDuration] = useState(DURATIONS[2].ms)
   const [indefinite, setIndefinite] = useState(false)
+  const [strict, setStrict] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [remainingMs, setRemainingMs] = useState(0)
@@ -44,8 +45,6 @@ export default function SessionPanel({
     update()
     const id = setInterval(update, 1000)
     return () => clearInterval(id)
-    // Only the timing fields matter — keying on the object would rebuild the
-    // interval on every unrelated push.
   }, [session?.id, session?.status, session?.startedAt, session?.durationMs])
 
   const isActive = session?.status === 'active'
@@ -54,7 +53,12 @@ export default function SessionPanel({
     if (!selectedBlocklistId) { setError('Select a block list first'); return }
     setLoading(true)
     setError(null)
-    const result = await startSession(selectedBlocklistId, indefinite ? 0 : selectedDuration, indefinite)
+    const result = await startSession(
+      selectedBlocklistId,
+      indefinite ? 0 : selectedDuration,
+      indefinite,
+      strict && !indefinite,
+    )
     setLoading(false)
     if (!result.ok) setError(result.error)
   }
@@ -80,8 +84,16 @@ export default function SessionPanel({
           )}
         </div>
 
-        <button className="btn btn--danger btn--stop" onClick={handleStop} disabled={loading}>
-          {loading ? 'Ending...' : 'End Session Early'}
+        <button
+          className="btn btn--danger btn--stop"
+          onClick={handleStop}
+          disabled={loading || session.isStrict === true}
+        >
+          {session.isStrict
+            ? `Locked until ${new Date(session.startedAt + session.durationMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+            : loading
+              ? 'Ending...'
+              : 'End Session Early'}
         </button>
 
         <p className="session-note">
@@ -121,6 +133,15 @@ export default function SessionPanel({
             onChange={(e) => setIndefinite(e.target.checked)}
           />
           Block until turned off
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={strict && !indefinite}
+            disabled={indefinite}
+            onChange={(e) => setStrict(e.target.checked)}
+          />
+          Strict: no ending early
         </label>
       </div>
 

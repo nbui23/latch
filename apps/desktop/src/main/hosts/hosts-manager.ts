@@ -1,9 +1,3 @@
-/**
- * Hosts file manager
- * Delegates actual writes to the privileged helper via helper-client.
- * hasActiveBlock() reads /etc/hosts directly (unprivileged read).
- */
-
 import * as fs from 'fs'
 import type { HelperCommand, HelperResponse } from '@latch/shared'
 import { sendToHelper } from './helper-client.js'
@@ -13,10 +7,6 @@ const HOSTS_PATH = '/etc/hosts'
 const BLOCK_START = '# Latch block start'
 const BLOCK_END = '# Latch block end'
 
-/**
- * `HelperResponse` is a union of `{ ok }` and `{ pong }` shapes, so `in`
- * narrowing — not a cast — is what tells the compiler which arm we have.
- */
 function describeHelperFailure(response: HelperResponse): string | null {
   if (!('ok' in response)) return 'Unexpected response from helper'
   if (response.ok) return null
@@ -32,8 +22,12 @@ async function runBlockCommand(command: BlockCommand): Promise<void> {
   }
 }
 
-export async function writeBlock(sessionId: string, domains: string[]): Promise<void> {
-  await runBlockCommand({ cmd: 'write_block', domains, sessionId })
+export async function writeBlock(
+  sessionId: string,
+  domains: string[],
+  lockedUntil?: number,
+): Promise<void> {
+  await runBlockCommand({ cmd: 'write_block', domains, sessionId, lockedUntil })
 }
 
 export async function removeBlock(sessionId: string): Promise<void> {

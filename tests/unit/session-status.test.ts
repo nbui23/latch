@@ -1,8 +1,3 @@
-/**
- * The blocking-status predicate is shared by the tray, crash recovery, and the
- * extension background worker. These tests pin the one definition they all use.
- */
-
 import { describe, expect, it } from 'vitest'
 import type { Session, SessionStatus } from '../../packages/shared/src/index.js'
 import {

@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { BlockList } from '@latch/shared'
 
-/**
- * Loads the blocklists once and keeps the local copy in step with saves.
- * Both panels used to inline this fetch — including the cast that the typed
- * preload bridge now makes unnecessary.
- */
 export function useBlocklists() {
   const [blocklists, setBlocklists] = useState<BlockList[]>([])
   const [selectedId, setSelectedId] = useState<string>('')
